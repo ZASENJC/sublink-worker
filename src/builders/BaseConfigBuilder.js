@@ -18,6 +18,11 @@ export class BaseConfigBuilder {
         this.providerNodeNames = [];  // node names from provider subscriptions, for country enumeration only
         this.autoProviderDescriptors = undefined;
         this.subscriptionUserinfo = undefined;
+        this.fetchOptions = undefined;
+    }
+
+    setFetchOptions(options) {
+        this.fetchOptions = options;
     }
 
     async build() {
@@ -92,7 +97,9 @@ export class BaseConfigBuilder {
                     const { fetchSubscriptionWithFormat } = await import('../parsers/subscription/httpSubscriptionFetcher.js');
 
                     try {
-                        const fetchResult = await fetchSubscriptionWithFormat(trimmedUrl, this.userAgent);
+                        const fetchResult = this.fetchOptions
+                            ? await fetchSubscriptionWithFormat(trimmedUrl, this.userAgent, this.fetchOptions)
+                            : await fetchSubscriptionWithFormat(trimmedUrl, this.userAgent);
                         if (fetchResult) {
                             const { content, format, url: originalUrl, subscriptionUserinfo } = fetchResult;
 
@@ -130,7 +137,9 @@ export class BaseConfigBuilder {
                                     if (item && typeof item === 'object' && item.tag) {
                                         parsedItems.push(item);
                                     } else if (typeof item === 'string') {
-                                        const subResult = await ProxyParser.parse(item, this.userAgent);
+                                        const subResult = this.fetchOptions
+                                            ? await ProxyParser.parse(item, this.userAgent, this.fetchOptions)
+                                            : await ProxyParser.parse(item, this.userAgent);
                                         if (subResult) {
                                             parsedItems.push(subResult);
                                         }
@@ -145,7 +154,9 @@ export class BaseConfigBuilder {
                 }
 
                 // Non-HTTP URLs (protocol URIs like ss://, vmess://, etc.)
-                const result = await ProxyParser.parse(processedUrl, this.userAgent);
+                const result = this.fetchOptions
+                    ? await ProxyParser.parse(processedUrl, this.userAgent, this.fetchOptions)
+                    : await ProxyParser.parse(processedUrl, this.userAgent);
                 // Handle yamlConfig, singboxConfig, and surgeConfig types (they have the same structure)
                 if (result && typeof result === 'object' && (result.type === 'yamlConfig' || result.type === 'singboxConfig' || result.type === 'surgeConfig')) {
                     if (result.config) {
@@ -165,7 +176,9 @@ export class BaseConfigBuilder {
                         if (item && typeof item === 'object' && item.tag) {
                             parsedItems.push(item);
                         } else if (typeof item === 'string') {
-                            const subResult = await ProxyParser.parse(item, this.userAgent);
+                            const subResult = this.fetchOptions
+                                ? await ProxyParser.parse(item, this.userAgent, this.fetchOptions)
+                                : await ProxyParser.parse(item, this.userAgent);
                             if (subResult) {
                                 parsedItems.push(subResult);
                             }

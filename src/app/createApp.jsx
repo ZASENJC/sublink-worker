@@ -17,6 +17,7 @@ import { ConfigStorageService } from '../services/configStorageService.js';
 import { ServiceError, MissingDependencyError } from '../services/errors.js';
 import { normalizeRuntime } from '../runtime/runtimeConfig.js';
 import { PREDEFINED_RULE_SETS, SING_BOX_CONFIG, SING_BOX_CONFIG_V1_11, generateSubconverterConfig } from '../config/index.js';
+import { fetchSubscriptionRaw } from '../parsers/subscription/httpSubscriptionFetcher.js';
 
 const DEFAULT_USER_AGENT = 'curl/7.74.0';
 
@@ -113,6 +114,7 @@ export function createApp(bindings = {}) {
                 singboxConfigVersion,
                 includeAutoSelect
             );
+            builder.setFetchOptions(buildUpstreamFetchOptions(c));
             await builder.build();
             const userinfo = builder.getSubscriptionUserinfo();
             if (userinfo) {
@@ -161,6 +163,7 @@ export function createApp(bindings = {}) {
                 externalUiDownloadUrl,
                 includeAutoSelect
             );
+            builder.setFetchOptions(buildUpstreamFetchOptions(c));
             await builder.build();
             const userinfo = builder.getSubscriptionUserinfo();
             const headers = { 'Content-Type': 'text/yaml; charset=utf-8' };
@@ -205,6 +208,7 @@ export function createApp(bindings = {}) {
                 includeAutoSelect
             );
             builder.setSubscriptionUrl(c.req.url);
+            builder.setFetchOptions(buildUpstreamFetchOptions(c));
             await builder.build();
 
             const userinfo = builder.getSubscriptionUserinfo();
@@ -270,7 +274,7 @@ export function createApp(bindings = {}) {
         const finalProxyList = [];
         let subscriptionUserinfo;
         const userAgent = c.req.query('ua') || getRequestHeader(c.req, 'User-Agent') || DEFAULT_USER_AGENT;
-        const headers = { 'User-Agent': userAgent };
+        const fetchOptions = buildUpstreamFetchOptions(c);
 
         for (const proxy of proxylist) {
             const trimmedProxy = proxy.trim();
@@ -278,12 +282,10 @@ export function createApp(bindings = {}) {
 
             if (trimmedProxy.startsWith('http://') || trimmedProxy.startsWith('https://')) {
                 try {
-                    const response = await fetch(trimmedProxy, { method: 'GET', headers });
-                    const fetchedUserinfo = response.headers.get('subscription-userinfo');
+                    const { text, subscriptionUserinfo: fetchedUserinfo } = await fetchSubscriptionRaw(trimmedProxy, userAgent, fetchOptions);
                     if (fetchedUserinfo && subscriptionUserinfo === undefined) {
                         subscriptionUserinfo = fetchedUserinfo;
                     }
-                    const text = await response.text();
                     let processed = tryDecodeSubscriptionLines(text, { decodeUriComponent: true });
                     if (!Array.isArray(processed)) processed = [processed];
                     finalProxyList.push(...processed.filter(item => typeof item === 'string' && item.trim() !== ''));
@@ -448,6 +450,57 @@ function parseJsonArray(raw) {
 
 function parseBooleanFlag(value) {
     return value === 'true' || value === true;
+}
+
+function isTruthyQueryFlag(value) {
+    return typeof value === 'string' && ['1', 'true', 'yes'].includes(value.trim().toLowerCase());
+}
+
+function isFalsyQueryFlag(value) {
+    return typeof value === 'string' && ['0', 'false', 'no'].includes(value.trim().toLowerCase());
+}
+
+function getWaitUntil(c) {
+    try {
+        const executionCtx = c.executionCtx;
+        if (executionCtx && typeof executionCtx.waitUntil === 'function') {
+            return (promise) => executionCtx.waitUntil(promise);
+        }
+    } catch {
+        // Hono throws when executionCtx is unavailable (e.g. Node.js or app.request tests).
+    }
+    return undefined;
+}
+
+function buildUpstreamFetchOptions(c) {
+    const cacheControl = (getRequestHeader(c.req, 'Cache-Control') || '').toLowerCase();
+    const pragma = (getRequestHeader(c.req, 'Pragma') || '').toLowerCase();
+    const noStore = /\bno-store\b/.test(cacheControl);
+    const hasHeaderBypass =
+        noStore ||
+        /\bno-cache\b/.test(cacheControl) ||
+        /\bmax-age\s*=\s*0\b/.test(cacheControl) ||
+        /\bno-cache\b/.test(pragma);
+
+    const queryBypass =
+        isTruthyQueryFlag(c.req.query('nocache')) ||
+        isTruthyQueryFlag(c.req.query('no_cache')) ||
+        isTruthyQueryFlag(c.req.query('refresh')) ||
+        isFalsyQueryFlag(c.req.query('cache'));
+
+    let cacheOrigin;
+    try {
+        cacheOrigin = new URL(c.req.url).origin;
+    } catch {
+        cacheOrigin = undefined;
+    }
+
+    return {
+        cacheOrigin,
+        bypassCache: hasHeaderBypass || queryBypass,
+        noStore,
+        waitUntil: getWaitUntil(c)
+    };
 }
 
 function parseSemverLike(value) {

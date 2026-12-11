@@ -22,7 +22,7 @@ const protocolParsers = {
 };
 
 export class ProxyParser {
-    static async parse(url, userAgent) {
+    static async parse(url, userAgent, options) {
         if (!url || typeof url !== 'string') {
             return undefined;
         }
@@ -33,7 +33,9 @@ export class ProxyParser {
             return undefined;
         }
         try {
-            return await parser(trimmed, userAgent);
+            return options !== undefined
+                ? await parser(trimmed, userAgent, options)
+                : await parser(trimmed, userAgent);
         } catch (error) {
             // One malformed link must not fail the whole request or, inside a
             // subscription, drop every link after it. The link is not logged
